@@ -1,0 +1,5 @@
+model_A,model_B,A_right_B_wrong,B_right_A_wrong,p_value,significant_at_0.05
+Logistic Regression (ML),"VADER (lexicon, Phase 1)",63,56,0.58249,no
+Linear SVM (ML),"VADER (lexicon, Phase 1)",52,21,0.00037,yes
+Logistic Regression (ML),"TextBlob (lexicon, Phase 1)",82,50,0.00675,yes
+Logistic Regression (ML),Linear SVM (ML),12,36,0.00072,yes

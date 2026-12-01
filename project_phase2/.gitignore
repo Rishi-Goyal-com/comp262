@@ -1,0 +1,5 @@
+# full review file (47 MB): the scripts download it automatically on first run
+data/All_Beauty.json.gz
+__pycache__/
+# report build tooling (node_modules etc.)
+_build/
