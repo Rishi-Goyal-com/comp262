@@ -1,0 +1,64 @@
+
+==============================================================================
+DATA
+==============================================================================
+Reviews with 101-400 words: 28,006; picked 10 (2 per star rating)
+Picked lengths: [146, 120, 172, 237, 280, 150, 112, 148, 122, 117]
+Reviews with 2+ genuine question sentences (40-160 words): 49
+
+==============================================================================
+STEP 16 - SUMMARISING 10 LONG REVIEWS TO ABOUT 50 WORDS
+==============================================================================
+Loaded facebook/bart-large-cnn in 15s
+Loaded Qwen/Qwen2.5-1.5B-Instruct in 19s
+Review 1: 5 stars, 146 words -> BART 44 words (16s), Qwen 46 words (31s)
+Review 2: 1 stars, 120 words -> BART 40 words (15s), Qwen 46 words (47s)
+Review 3: 3 stars, 172 words -> BART 51 words (19s), Qwen 75 words (70s) after 1 retry
+Review 4: 1 stars, 237 words -> BART 69 words (22s), Qwen 41 words (31s)
+Review 5: 4 stars, 280 words -> BART 50 words (21s), Qwen 58 words (43s)
+Review 6: 2 stars, 150 words -> BART 66 words (18s), Qwen 59 words (37s)
+Review 7: 5 stars, 112 words -> BART 53 words (14s), Qwen 57 words (31s)
+Review 8: 3 stars, 148 words -> BART 54 words (13s), Qwen 54 words (21s)
+Review 9: 2 stars, 122 words -> BART 64 words (7s), Qwen 50 words (16s)
+Review 10: 4 stars, 117 words -> BART 58 words (8s), Qwen 44 words (15s)
+  [table]  results/22_llm_summaries.csv
+
+Within 40-60 words: BART 7/10, Qwen 9/10
+Average words: BART 54.9, Qwen 53.0; average review 160 words
+Average seconds per summary on CPU: BART 15.2, Qwen 34.3
+
+--- Review 1 (5 stars, 146 words) ---
+Very happy with this unit - waterpik water flosser ultra wp100. I replaced a Conair interplak which was wonderful while it lasted...but very short lived, just a little over a year and on the hunt again for another. I've had the waterpik wp100 for about a month and used it daily. I love the pressure it has. I keep it at about 5/6 of 10 and the pressure feels good enough to say I've flossed, gotten out the food from between my teeth and feel clean. I like the jetting action of the waterpik, it also comes with extra pieces. The water container is just the right size so I don't need to refill it. It sits nicely on my sink counter....it works wonderfully, just hoping it last much longer than my previous Conair....purchased the extended warranty for 2 yrs, just in case ;) love it!
+
+BART (44 words): Very happy with this unit - waterpik water flosser ultra wp100. I replaced a Conair interplak which was wonderful while it lasted...but very short lived, just a little over a year and on the hunt again for another. I love the pressure it has.
+
+Qwen (46 words): The reviewer is very satisfied with their WaterPik Ultra WP100 water flosser, replacing an old Conair Interplak. They appreciate its consistent performance, comfortable pressure settings, and convenient design. While they hope it lasts longer, they express love for the product and have purchased an extended warranty.
+
+--- Review 2 (1 stars, 120 words) ---
+Transladies, I highly recommend avoiding this and similar products. Phytoestrogens and herbal supplements are NOT nearly as effective as prescription strength, bioidentical medications. They're not even in the same ballpark. I took pueraria mirifica and other herbals for over six months and saw virtually no effects whatsoever. When I eventually did get approved for HRT, I wasn't allowed to even begin taking the prescription media until the herbals were out of my system. Which meant a delay of several months. Once I DID begin on prescription HRT, the effects came VERY quickly and continue to this day. I don't want to besmirch any vendors, but the only folks who seem to benefit from these products are those who sell them.
+
+BART (40 words): Transladies, I highly recommend avoiding this and similar products. Phytoestrogens and herbal supplements are NOT nearly as effective as prescription strength, bioidentical medications. I took pueraria mirifica and other herbals for over six months and saw virtually no effects whatsoever.
+
+Qwen (46 words): The reviewer strongly advises against using phytoestrogen and herbal supplements due to their ineffectiveness compared to prescription bioidentical hormones. The reviewer experienced significant delays in starting hormone replacement therapy after discontinuing these products, which contrasts sharply with the rapid benefits seen when switching to prescription medication.
+
+==============================================================================
+STEP 17 - AUTOMATIC CUSTOMER SERVICE REPLY
+==============================================================================
+Selected review (4 stars, 87 words, 2 questions):
+Love the face wash. It really does make your skin feel tingly-fresh and clean. HOWEVER... what is with the pricing? The price is "$9.65 ($4.82/count)". What does this mean? It seems to say that you will pay $9.65 and get two, but that is not the case. You will only get one. And when you check with Amazon to find out what "/count" means, they will say that it does not mean that you get two, it just means that one costs $9.65. That is crazy pricing!
+
+First draft (130 words, over the limit):
+Dear customer,
+Thank you so much for sharing your positive experience with our face wash! We're glad to hear that it makes your skin feel tingly-fresh and clean.
+We understand your concern about the pricing and appreciate your patience in seeking clarification. The price you see is indeed for one bottle, as confirmed by Amazon. The '/count' figure is a unit price shown automatically by Amazon and does not indicate the number of bottles you'll receive.
+We've reviewed how the price is displayed on the listing and will work to ensure clarity in the future. If you have any further questions or concerns, please don't hesitate to reach out.
+Thank you again for choosing us, and we hope you continue to enjoy your purchase!
+Best regards,
+The Customer Care Team
+
+Final reply (42 words, 94s):
+Dear customer,
+Thank you for your positive feedback! We appreciate you clarifying the pricing. The price is for one bottle, and the '/count' figure indicates the cost per unit. We'll work to improve clarity. Thanks again!
+Best regards,
+The Customer Care Team
+  [json]   results/23_llm_service_reply.json

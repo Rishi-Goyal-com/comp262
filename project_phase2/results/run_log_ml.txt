@@ -1,0 +1,146 @@
+
+==============================================================================
+STEP 9 - SUBSET OF THE FULL DATASET AND EXPLORATION
+==============================================================================
+Full All Beauty file: 371,345 rows, 32,586 products, 324,038 reviewers
+After removing variant copies: 346,309 unique reviews (6.7% of rows were copies)
+Removed 1,377 reviews that were used in Phase 1 -> pool of 344,500
+
+Subset: 10,000 reviews, 4,439 products, 9,977 reviewers
+Average rating 4.07 (full data 4.09, Phase 1 5-core 4.77)
+Rating distribution:
+         full_unique_%  subset_n  subset_%
+overall                                   
+1                 11.0      1109      11.1
+2                  5.6       582       5.8
+3                  8.1       855       8.6
+4                 14.2      1432      14.3
+5                 61.1      6022      60.2
+Labels: Negative 1,691 (16.9%), Neutral 855 (8.6%), Positive 7,454 (74.5%)
+Verified purchases: 86.9%
+Duplicate texts left in subset: 0
+Auto 'N Stars' summaries removed from text: 2,786
+Words per review by label:
+          mean   50%     max
+label                       
+Negative  39.8  27.0   528.0
+Neutral   49.2  34.0   686.0
+Positive  42.4  26.0  1044.0
+Length: median 27 words, IQR fence 115, 702 long outliers (kept: TF-IDF is length-normalised)
+  [table]  results/13_subset_rating_distribution.csv
+  [figure] figures/17_subset_exploration.png
+
+==============================================================================
+STEP 10/11 - 70/30 STRATIFIED SPLIT, PRE-PROCESSING, REPRESENTATION
+==============================================================================
+Train: 7,000   Test: 3,000
+Train ratings %: {1: 11.1, 2: 5.8, 3: 8.6, 4: 14.3, 5: 60.2}
+Test ratings %:  {1: 11.1, 2: 5.8, 3: 8.5, 4: 14.3, 5: 60.2}
+Pre-processed the training text 4 ways in 6s
+
+Example:
+  original: I love them. LOVE these socks!  They fit well, don't fall down and feel wonderful
+  P1: i love them. love these socks! they fit well, don't fall down and feel wonderful
+  P2: i love them love these socks they fit well do not fall down and feel wonderful
+  P3: love love sock fit well not fall feel wonderful
+  P4: love love sock fit well fall feel wonderful
+
+Design choices, 5-fold CV on the training set (Logistic Regression, balanced):
+    experiment                                         variant  cv_macro_F1     sd  cv_accuracy chosen
+pre-processing                     P1 light clean + lower-case       0.6708 0.0146       0.8260    yes
+pre-processing           P2 P1 + contractions + no punctuation       0.6643 0.0133       0.8221       
+pre-processing P3 P2 + stop words out (negations kept) + lemma       0.6567 0.0115       0.8150       
+pre-processing              P4 P2 + ALL stop words out + lemma       0.6181 0.0103       0.7831       
+representation                 Bag of words (counts), unigrams       0.6346 0.0262       0.8030       
+representation                                 TF-IDF unigrams       0.6512 0.0152       0.7961       
+representation                            TF-IDF uni + bigrams       0.6708 0.0146       0.8260    yes
+representation                      TF-IDF uni + bi + trigrams       0.6684 0.0137       0.8276       
+Chosen pre-processing: P1 light clean + lower-case
+Chosen representation: TF-IDF uni + bigrams
+  [table]  results/14_preprocessing_representation_cv.csv
+  [figure] figures/18_preprocessing_representation_cv.png
+
+==============================================================================
+STEP 12 - TRAINING: LOGISTIC REGRESSION AND LINEAR SVM
+==============================================================================
+Logistic Regression: 20 settings x 5 folds in 80s -> best {'clf__C': 1, 'clf__class_weight': 'balanced', 'vec__min_df': 2} CV macro-F1 0.671
+Linear SVM: 20 settings x 5 folds in 21s -> best {'clf__C': 0.3, 'clf__class_weight': 'balanced', 'vec__min_df': 2} CV macro-F1 0.647
+
+Training results:
+              model                            best_params  cv_macro_F1  cv_sd  cv_train_macro_F1  train_accuracy  train_macro_F1  vocabulary
+Logistic Regression   C=1, class_weight=balanced, min_df=2       0.6708 0.0146             0.9204          0.9493          0.9143       33217
+         Linear SVM C=0.3, class_weight=balanced, min_df=2       0.6467 0.0279             0.9805          0.9883          0.9786       33217
+  [table]  results/15_training_results.csv
+  [figure] figures/19_tuning_curves.png
+
+==============================================================================
+STEP 13 - TESTING ON THE 30% TEST SPLIT
+==============================================================================
+
+Logistic Regression - classification report (test set):
+              precision    recall  f1-score   support
+
+    Negative      0.705     0.753     0.728       507
+     Neutral      0.300     0.379     0.335       256
+    Positive      0.932     0.889     0.910      2237
+
+    accuracy                          0.823      3000
+   macro avg      0.646     0.674     0.658      3000
+weighted avg      0.839     0.823     0.830      3000
+
+
+Linear SVM - classification report (test set):
+              precision    recall  f1-score   support
+
+    Negative      0.746     0.708     0.727       507
+     Neutral      0.386     0.230     0.289       256
+    Positive      0.899     0.951     0.925      2237
+
+    accuracy                          0.849      3000
+   macro avg      0.677     0.630     0.647      3000
+weighted avg      0.830     0.849     0.837      3000
+
+Test results:
+                              model  accuracy  macro_precision  macro_recall  macro_F1  F1_Negative  F1_Neutral  F1_Positive
+Majority baseline (always Positive)     0.746            0.249         0.333     0.285        0.000       0.000        0.854
+                Logistic Regression     0.823            0.646         0.674     0.658        0.728       0.335        0.910
+                         Linear SVM     0.849            0.677         0.630     0.647        0.727       0.289        0.925
+  [table]  results/16_test_results.csv
+  [figure] figures/20_test_confusion_matrices.png
+  [figure] figures/21_lr_top_terms.png
+Top Negative terms: not, disappointed, broke, didn, cheap, money, terrible, don, small, waste, no, broken
+Top Neutral terms: but, however, okay, kinda, is, little, not bad, to, nice, ok, nothing special, look like
+Top Positive terms: great, love, perfect, best, and, amazing, works, love it, awesome, love this, good, easy to
+
+==============================================================================
+STEP 14 - EXPERIMENT: LEXICON vs ML ON THE PHASE 1 TEST SAMPLE
+==============================================================================
+Phase 1 sample: 1000 reviews, labels {'Negative': 38, 'Neutral': 51, 'Positive': 911}
+                              model  accuracy  macro_precision  macro_recall  macro_F1  weighted_F1  F1_Negative  F1_Neutral  F1_Positive
+Majority baseline (always Positive)     0.911            0.304         0.333     0.318        0.869        0.000       0.000        0.953
+           VADER (lexicon, Phase 1)     0.891            0.471         0.467     0.469        0.884        0.432       0.023        0.951
+        TextBlob (lexicon, Phase 1)     0.866            0.403         0.405     0.404        0.861        0.234       0.044        0.933
+           Logistic Regression (ML)     0.898            0.569         0.635     0.597        0.906        0.488       0.347        0.955
+                    Linear SVM (ML)     0.922            0.626         0.567     0.585        0.913        0.526       0.263        0.965
+  [table]  results/17_lexicon_vs_ml_comparison.csv
+
+McNemar tests (paired, same 1,000 reviews):
+                 model_A                     model_B  A_right_B_wrong  B_right_A_wrong  p_value significant_at_0.05
+Logistic Regression (ML)    VADER (lexicon, Phase 1)               63               56  0.58249                  no
+         Linear SVM (ML)    VADER (lexicon, Phase 1)               52               21  0.00037                 yes
+Logistic Regression (ML) TextBlob (lexicon, Phase 1)               82               50  0.00675                 yes
+Logistic Regression (ML)             Linear SVM (ML)               12               36  0.00072                 yes
+  [table]  results/18_mcnemar_tests.csv
+
+Recall per true label on the Phase 1 sample:
+          VADER (lexicon, Phase 1)  TextBlob (lexicon, Phase 1)  Logistic Regression (ML)  Linear SVM (ML)
+Negative                     0.421                        0.237                     0.553            0.526
+Neutral                      0.020                        0.039                     0.412            0.196
+Positive                     0.959                        0.939                     0.940            0.979
+  [table]  results/19_phase1_sample_all_predictions.csv
+
+Reviews LR gets right but VADER gets wrong: 63; the reverse: 56
+  [Neutral] VADER=Positive, LR=Neutral: Very subtle scent, non-resealable bag. I love Pre de Provence soaps, in part because they are powerfully, yet pleasantly fragrant. My bathroom often smells like
+  [Negative] VADER=Positive, LR=Negative: It didn't work for my psoriasis. I really like using organic products and this product had awesome reviews. Ive been seeing a dermatologist for my psoriasis and
+  [Neutral] VADER=Positive, LR=Neutral: works all right but isn't anything amazing. This was OK but nothing amazing. I did like the smell (fruity) and I appreciate that it doesn't seem to have any art
+  [figure] figures/22_lexicon_vs_ml.png

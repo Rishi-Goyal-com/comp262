@@ -1,0 +1,9 @@
+experiment,variant,cv_macro_F1,sd,cv_accuracy,chosen
+pre-processing,P1 light clean + lower-case,0.6708,0.0146,0.826,yes
+pre-processing,P2 P1 + contractions + no punctuation,0.6643,0.0133,0.8221,
+pre-processing,P3 P2 + stop words out (negations kept) + lemma,0.6567,0.0115,0.815,
+pre-processing,P4 P2 + ALL stop words out + lemma,0.6181,0.0103,0.7831,
+representation,"Bag of words (counts), unigrams",0.6346,0.0262,0.803,
+representation,TF-IDF unigrams,0.6512,0.0152,0.7961,
+representation,TF-IDF uni + bigrams,0.6708,0.0146,0.826,yes
+representation,TF-IDF uni + bi + trigrams,0.6684,0.0137,0.8276,
