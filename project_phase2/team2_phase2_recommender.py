@@ -1,62 +1,25 @@
 # -*- coding: utf-8 -*-
-"""
-COMP 262 - NLP and Recommender Systems
-Project Phase 2, step 15: enhancing rating values with review text
-Team 2
+"""Estimate missing star ratings from review text for the Phase 2 recommender.
 
-Idea (Chen, Chen & Wang 2015, "rating-based user profile" built from reviews;
-Leung et al. 2006 rating inference; Zhang et al. 2013 virtual ratings)
-----------------------------------------------------------------------------
-A star rating is a coarse, inflated signal: 61 % of All Beauty reviews are
-5 stars, and "5 stars, but it broke in a week" looks the same as "5 stars, best
-product ever". The review text says more. We infer a VIRTUAL rating from each
-review's sentiment and fuse it with the real star rating:
-
-    enhanced = alpha * star + (1 - alpha) * virtual          (alpha in [0, 1])
-
-alpha = 1 is the original data. The enhanced ratings are then used to train
-collaborative filtering recommenders, and we check whether they predict the
-users' REAL held-out star ratings, and rank their held-out items, better.
-
-Pseudo-code
------------
-    for each review (u, i, star, text) in the training ratings:
-        p = sentiment_model.predict_proba(text)            # Phase 2 LR model
-        virtual = sum_c p[c] * mean_star[c]                # expected stars
-        (or virtual = 3 + 2 * VADER_compound(text))        # Phase 1 lexicon
-        virtual = a + b * virtual       # a, b fitted on training stars (calibration)
-        enhanced[u, i] = alpha * star + (1 - alpha) * virtual
-    for alpha in grid: train recommender on enhanced ratings,
-                       measure RMSE on validation REAL stars
-    pick best alpha, retrain on all training ratings, report test RMSE / MAE /
-    HR@10 / NDCG@10 against the original star ratings
-
-Data
-----
-Full All Beauty file. Product variants (asins that share copied reviews) are
-merged into one product family, one rating per user and family, then a
-2-core (every user and every family has at least 2 ratings). Each user's
-latest rating is the test set, their previous latest the validation set.
-Virtual ratings are linearly calibrated to the star scale on training ratings.
-Step 15g repeats the test when part of the training reviews have no star.
-
-How to run (after team2_phase2_ml_sentiment.py, which saves the LR model)
-----------
-    python team2_phase2_recommender.py
+We compare a bias model and matrix factorization. Logistic Regression and
+VADER supply estimated ratings. We fit the text-to-rating steps on visible
+ratings, then check the recommenders on the same held-out reviews.
 """
 
-import os
 import time
 
-import joblib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import Pipeline
+from threadpoolctl import threadpool_limits
 from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
-from phase2_common import (DUP_KEY, MODEL_DIR, RANDOM_SEED, RunLog, base_clean, combine,
+from phase2_common import (DUP_KEY, RANDOM_SEED, RunLog, base_clean, combine,
                            load_full_reviews, to_label)
+from review_features import review_representation
 
 log = RunLog("run_log_recommender.txt")
 rng = np.random.default_rng(RANDOM_SEED)
@@ -128,38 +91,25 @@ log("Split sizes: " + str(ratings["split"].value_counts().to_dict()))
 # 15b. VIRTUAL RATINGS FROM REVIEW TEXT
 # ============================================================================
 log.section("STEP 15b - VIRTUAL RATINGS FROM REVIEW SENTIMENT")
-ratings["text"] = [combine(s, b) for s, b in zip(ratings["summary"], ratings["reviewText"])]
-has_text = ratings["text"].str.contains(r"[A-Za-z]", regex=True)
-
-# (1) Phase 2 Logistic Regression: expected stars from the class probabilities
-lr = joblib.load(os.path.join(MODEL_DIR, "logistic_regression.joblib"))
-# average star inside each class in the full data (Negative is mostly 1-star,
-# Positive mostly 5-star), so the expected value lands on the star scale
-stars = raw.drop_duplicates(subset=DUP_KEY)["overall"]
-mean_star = stars.groupby(stars.apply(to_label)).mean().to_dict()
-log("Mean star per class: " + str({k: round(v, 3) for k, v in mean_star.items()}))
-probs = lr.predict_proba(ratings["text"].apply(lambda t: base_clean(t).lower()))
-classes = list(lr.classes_)
-ratings["virtual_lr"] = probs @ np.array([mean_star[c] for c in classes])
-
-# (2) Phase 1 VADER: compound score in [-1, 1] mapped linearly to [1, 5]
+ratings["text"] = [base_clean(combine(s, b)) for s, b in zip(ratings["summary"], ratings["reviewText"])]
+ratings["has_text"] = ratings["text"].str.contains(r"[A-Za-z]", regex=True)
 vader = SentimentIntensityAnalyzer()
-ratings["virtual_vader"] = [3 + 2 * vader.polarity_scores(base_clean(t))["compound"] for t in ratings["text"]]
+ratings["virtual_vader"] = [3 + 2 * vader.polarity_scores(text)["compound"] for text in ratings["text"]]
 
-# no usable text -> no evidence -> the virtual rating is the star itself
-for col in ["virtual_lr", "virtual_vader"]:
-    ratings.loc[~has_text, col] = ratings.loc[~has_text, "overall"]
-    r = np.corrcoef(ratings["overall"], ratings[col])[0, 1]
-    log(f"{col}: mean {ratings[col].mean():.2f}, correlation with stars {r:.3f}")
 
-gap = ratings["virtual_lr"] - ratings["overall"]
-log(f"5-star ratings whose text reads clearly lower (virtual_lr < 3.5): "
-    f"{((ratings['overall'] == 5) & (ratings['virtual_lr'] < 3.5)).sum():,}")
-log(f"1-2 star ratings whose text reads clearly higher (virtual_lr > 3.5): "
-    f"{((ratings['overall'] <= 2) & (ratings['virtual_lr'] > 3.5)).sum():,}")
-examples = ratings[(ratings["overall"] == 5) & (ratings["virtual_lr"] < 2.5) & ratings["text"].str.len().between(40, 160)]
-for _, r in examples.head(3).iterrows():
-    log(f"  star 5, virtual {r['virtual_lr']:.2f}: {r['text']}")
+def fit_virtual_ratings(known, candidates):
+    """Fit sentiment and class-mean stars using only visible training ratings."""
+    usable = known.loc[known["has_text"]]
+    labels = usable["overall"].map(to_label)
+    class_stars = usable.groupby(labels)["overall"].mean()
+    model = Pipeline([("vec", review_representation()),
+                      ("clf", LogisticRegression(C=2, max_iter=1500, class_weight="balanced"))])
+    with threadpool_limits(limits=2):
+        model.fit(usable["text"].str.lower(), labels)
+        result = candidates.copy()
+        probability = model.predict_proba(result["text"].str.lower())
+        result["virtual_lr"] = probability @ class_stars.loc[model.classes_].to_numpy()
+    return result
 
 
 # ============================================================================
@@ -210,18 +160,14 @@ def rating_errors(model, df):
 # ranking: each test item the user liked (4-5 stars) is ranked against 99
 # random items the user never rated; hit = it lands in the top 10
 rated_by_user = ratings.groupby("u")["i"].apply(set).to_dict()
-rng_rank = np.random.default_rng(RANDOM_SEED)
 
 
 def make_candidates(df):
     cands = []
     for u, i in zip(df["u"].values, df["i"].values):
-        negs = []
-        while len(negs) < 99:
-            j = int(rng.integers(n_items))
-            if j not in rated_by_user[u]:
-                negs.append(j)
-        cands.append([i] + negs)
+        excluded = rated_by_user[u]
+        eligible = [j for j in range(n_items) if j not in excluded]
+        cands.append([i, *rng.choice(eligible, size=99, replace=False)])
     return np.array(cands)
 
 
@@ -232,7 +178,8 @@ def ranking_metrics(model, df, cands, k=10):
     # rank of the true item (column 0); ties are broken at random
     greater = (scores[:, 1:] > scores[:, [0]]).sum(axis=1)
     ties = (scores[:, 1:] == scores[:, [0]]).sum(axis=1)
-    rank = greater + rng_rank.integers(0, ties + 1)
+    tie_fraction = np.random.default_rng(RANDOM_SEED).random(len(ties))
+    rank = greater + (tie_fraction * (ties + 1)).astype(int)
     hit = rank < k
     ndcg = np.where(hit, 1 / np.log2(rank + 2), 0)
     return hit.mean(), ndcg.mean()
@@ -242,18 +189,19 @@ TRAINERS = {"Bias baseline": fit_biases, "Matrix factorisation": fit_mf}
 SOURCES = {"LR virtual rating": "virtual_lr", "VADER virtual rating": "virtual_vader"}
 
 train = ratings[ratings["split"] == "train"].copy()
+train = fit_virtual_ratings(train, train)
 val = ratings[ratings["split"] == "val"].copy()
 test = ratings[ratings["split"] == "test"].copy()
-train_full = ratings[ratings["split"] != "test"].copy()   # train + val, used for the final models
+train_full = ratings[ratings["split"] != "test"].copy()
+train_full = fit_virtual_ratings(train_full, train_full)
+log(f"Sentiment fit used {train['has_text'].sum():,} training reviews for tuning and "
+    f"{train_full['has_text'].sum():,} train/validation reviews for the final recommender.")
 
 
 def calibrate(fit_df, source_col):
-    """
-    Linear map virtual -> star fitted on the TRAINING ratings only. The class-
-    balanced LR leans towards Negative / Neutral, so its raw virtual ratings sit
-    about 0.5 stars too low; calibration puts them on the users' own star scale.
-    """
-    slope, intercept = np.polyfit(fit_df[source_col], fit_df["overall"], 1)
+    """Fit a linear mapping to visible stars from reviews with usable text."""
+    usable = fit_df.loc[fit_df["has_text"]]
+    slope, intercept = np.polyfit(usable[source_col], usable["overall"], 1)
     return lambda x: np.clip(intercept + slope * x, 1, 5)
 
 
@@ -261,7 +209,8 @@ def enhance(df, source_col, alpha, fit_df):
     """enhanced = alpha * star + (1 - alpha) * calibrated virtual rating."""
     df = df.copy()
     cal = calibrate(fit_df, source_col)
-    df["value"] = alpha * df["overall"] + (1 - alpha) * cal(df[source_col])
+    virtual = np.where(df["has_text"], cal(df[source_col]), df["overall"])
+    df["value"] = alpha * df["overall"] + (1 - alpha) * virtual
     return df
 
 
@@ -333,9 +282,9 @@ log.table(test_tbl, "21_recommender_test_results.csv")
 
 # how much did the enhancement change the ratings?
 best_lr_alpha = best[("Matrix factorisation", "LR virtual rating")]
-enh = enhance(ratings, "virtual_lr", best_lr_alpha, train_full)["value"]
+enh = enhance(train_full, "virtual_lr", best_lr_alpha, train_full)["value"]
 fig, axes = plt.subplots(1, 2, figsize=(13, 3.8))
-axes[0].hist([ratings["overall"], enh], bins=np.arange(0.75, 5.5, 0.25), label=["Original stars", f"Enhanced (alpha={best_lr_alpha})"],
+axes[0].hist([train_full["overall"], enh], bins=np.arange(0.75, 5.5, 0.25), label=["Original stars", f"Enhanced (alpha={best_lr_alpha})"],
              color=["#8d99ae", "#00798c"])
 axes[0].set(title="Rating values before and after enhancement", xlabel="Rating", ylabel="Ratings")
 axes[0].legend()
@@ -362,7 +311,12 @@ log.section("STEP 15g - SPARSITY SCENARIO: SOME TRAINING REVIEWS HAVE NO STAR")
 sparse_rows = []
 for hide in [0.25, 0.5, 0.75]:
     hidden = np.random.default_rng(RANDOM_SEED).random(len(train_full)) < hide
-    rated, unrated = train_full[~hidden], train_full[hidden]
+    visible = train_full.loc[~hidden]
+    candidates = train_full.drop(columns="overall")
+    scored = fit_virtual_ratings(visible, candidates)
+    rated = scored.loc[~hidden].assign(overall=visible["overall"])
+    unrated = scored.loc[hidden]
+    log(f"{hide:.0%} hidden: refit sentiment and calibration using {len(rated):,} visible stars")
     options = {
         "Drop reviews without a star": rated.assign(value=rated["overall"]),
         "Fill with the global mean": pd.concat([rated.assign(value=rated["overall"]),
@@ -370,8 +324,9 @@ for hide in [0.25, 0.5, 0.75]:
     }
     for src_name, col in SOURCES.items():
         cal = calibrate(rated, col)  # calibration may only use the reviews that still have stars
+        imputed = np.where(unrated["has_text"], cal(unrated[col]), rated["overall"].mean())
         options[f"Fill with {src_name}"] = pd.concat([rated.assign(value=rated["overall"]),
-                                                     unrated.assign(value=cal(unrated[col]))])
+                                                     unrated.assign(value=imputed)])
     for model_name, trainer in TRAINERS.items():
         for opt_name, df_opt in options.items():
             m = trainer(df_opt, "value", ratings["u"].max() + 1, n_items)

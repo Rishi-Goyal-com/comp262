@@ -1,0 +1,55 @@
+{
+  "model": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+  "backend": "llama.cpp CPU",
+  "quantization": "Q4_K_M",
+  "temperature": 0,
+  "seed": 42,
+  "max_new_tokens": 160,
+  "target": "50 words with a constrained generation grammar",
+  "grammar": "\nroot ::= sentence16 \" \" sentence16 \" \" sentence18\nsentence16 ::= word (\" \" word){14} \" \" final \".\"\nsentence18 ::= word (\" \" word){16} \" \" final \".\"\nword ::= final [,:]?\nfinal ::= [A-Za-z0-9$] [A-Za-z0-9'$%\\-]{0,16}\n",
+  "system_prompt": "Summarize product reviews accurately. Use only facts from the supplied review.",
+  "user_prompt": "Write a 50-word third-person summary of the review based on the checked evidence below. Use only these details. Include the main verdict and reasons. Write three complete English sentences of 16, 16, and 18 words. Begin with 'The reviewer'. Return only one paragraph.\n\nRating: {stars} out of 5\nChecked evidence: {notes}",
+  "source_notes": [
+    [
+      "waterpik wp100",
+      "Waterpik WP100 water flosser used daily for about a month. Replaced a Conair unit that lasted just over a year. Likes the pressure around setting five or six, jet action, and tank size. Fits on the counter. Bought a two-year extended warranty because they hope it lasts longer."
+    ],
+    [
+      "pueraria mirifica",
+      "This reviewer found phytoestrogens and herbal supplements ineffective. They took pueraria mirifica and other herbal supplements for more than six months and saw virtually no effects. They report waiting several months after stopping the supplements before starting prescribed treatment. They noticed effects quickly once they began the prescribed treatment."
+    ],
+    [
+      "dark yellow foam",
+      "Vitamin C serum came in a convenient pump bottle. It dispensed unexpected dark yellow foam, which persisted after several pumps and looked off-putting. The reviewer noticed a vitamin-like smell and quick absorption. They plan to keep using the serum to see whether it has benefits for their skin."
+    ],
+    [
+      "curling brush iron",
+      "Reviewer suspects the curling brush iron is an imitation. Bristles repeatedly broke on the first brush. The replacement made noises and shut off until it was bumped. The printed logo had worn off. They reported the issue to the seller and switched to a Conair brush instead."
+    ],
+    [
+      "straight heads",
+      "The electric razor shaved the reviewer's legs closer than two straight-head razors. Tight circular motions worked well and left their calves without irritation. Underarm use caused razor burn. They appreciated the flip-open head for cleaning and found the razor useful for a quick dry shave on their legs."
+    ],
+    [
+      "reservoir lid",
+      "Reviewer dislikes the awkward reservoir lid and the precise alignment needed to refit it. When the lid is left off, pump vibration splashes water. If they remove the lid the wrong way, the storage compartment opens and extra picks fall out. They prefer the hinged lid on their old water pick."
+    ],
+    [
+      "Braun refills",
+      "Genuine Braun razor refills fit the Series 7 cleaner and changed how the razor felt. They were delivered one day late. The price for four was close to two two-packs at Walmart. The reviewer recommends ordering ahead and buying locally if a refill is needed immediately."
+    ],
+    [
+      "Revitalash",
+      "The reviewer saw no improvement in their lashes after extended use of Revitalash as directed. They were disappointed given the positive testimonials and the $139 price. They believe the money-back period has expired. They say they gave the product ample time and would advise other shoppers against buying it."
+    ],
+    [
+      "acrylic nails",
+      "The product stalled on acrylic nails and burned the reviewer's natural toenails. They are unhappy because they bought it for nail work. They did not try returning it and wondered whether they might use it for polymer clay later. They felt they could not rate it highly for its intended use."
+    ],
+    [
+      "Argan oil",
+      "The reviewer uses one drop of argan oil on their face and neck, then rubs any remainder into their hair. More oil feels too heavy for their hair. Their existing face creams still work with it. They recommend the oil but have not noticed the benefit for their hair that they expected."
+    ]
+  ],
+  "review": "The generated drafts were checked against the original reviews. The submitted summaries were edited for accuracy, wording, and a final count of fifty words each."
+}

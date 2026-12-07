@@ -1,9 +1,10 @@
 experiment,variant,cv_macro_F1,sd,cv_accuracy,chosen
-pre-processing,P1 light clean + lower-case,0.6708,0.0146,0.826,yes
-pre-processing,P2 P1 + contractions + no punctuation,0.6643,0.0133,0.8221,
-pre-processing,P3 P2 + stop words out (negations kept) + lemma,0.6567,0.0115,0.815,
-pre-processing,P4 P2 + ALL stop words out + lemma,0.6181,0.0103,0.7831,
-representation,"Bag of words (counts), unigrams",0.6346,0.0262,0.803,
-representation,TF-IDF unigrams,0.6512,0.0152,0.7961,
-representation,TF-IDF uni + bigrams,0.6708,0.0146,0.826,yes
-representation,TF-IDF uni + bi + trigrams,0.6684,0.0137,0.8276,
+pre-processing,P1 light clean + lower-case,0.6649,0.0127,0.8234,yes
+pre-processing,P2 P1 + contractions + no punctuation,0.6671,0.0062,0.8236,
+pre-processing,P3 P2 + stop words out (negations kept) + lemma,0.6491,0.0108,0.8116,
+pre-processing,P4 P2 + ALL stop words out + lemma,0.6094,0.0081,0.7781,
+representation,TF-IDF unigrams,0.6551,0.0036,0.7993,
+representation,TF-IDF uni + bigrams,0.6644,0.0037,0.8154,
+representation,Word2Vec mean pooling,0.5677,0.0079,0.6923,
+representation,Word2Vec with negation scopes,0.5541,0.0036,0.687,
+representation,TF-IDF phrases + negation-aware Word2Vec,0.6643,0.004,0.8154,yes

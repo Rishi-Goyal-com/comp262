@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.partial
+~$*
+project_phase1/data/
+project_phase2/data/
+project_phase2/models/
+project_phase1/figures/
+project_phase2/figures/
+project_phase1/results/
+project_phase2/results/
