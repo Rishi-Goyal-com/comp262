@@ -89,7 +89,7 @@ class RunLog:
 
     def table(self, df, name, index=False):
         """Save a DataFrame as CSV into ./results."""
-        df.to_csv(os.path.join(RES_DIR, name), index=index)
+        df.to_csv(os.path.join(RES_DIR, name), index=index, lineterminator="\n")
         self(f"  [table]  results/{name}")
 
     def save(self):

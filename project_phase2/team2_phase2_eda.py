@@ -55,6 +55,7 @@ raw = load_full_reviews(log)
 raw["votes"] = pd.to_numeric(raw["vote"].astype(str).str.replace(",", ""), errors="coerce").fillna(0).astype(int)
 raw["year"] = pd.to_datetime(raw["unixReviewTime"], unit="s").dt.year
 full = raw.drop_duplicates(subset=DUP_KEY).copy()
+unique_count = len(full)
 full["text"] = [combine(s, b) for s, b in zip(full["summary"], full["reviewText"])]
 full = full[full["text"].str.contains(r"[A-Za-z]", regex=True)].copy()
 full["label"] = full["overall"].apply(to_label)
@@ -73,7 +74,8 @@ for df in (full, subset):
     df["auto_summary"] = df["summary"].str.strip().str.match(r"(?i)^(one|two|three|four|five) stars?$")
 
 summary.update({
-    "full_rows": len(raw), "full_unique_reviews": len(full), "variant_copies_share": round(1 - len(full) / len(raw), 4),
+    "full_rows": len(raw), "full_unique_reviews": unique_count, "reviews_with_usable_text": len(full),
+    "variant_copies_share": round(1 - unique_count / len(raw), 4),
     "full_products": int(raw["asin"].nunique()), "full_reviewers": int(raw["reviewerID"].nunique()),
     "full_mean_rating": round(full["overall"].mean(), 3), "subset_mean_rating": round(subset["overall"].mean(), 3),
     "subset_labels": subset["label"].value_counts().reindex(LABELS).to_dict(),
@@ -111,7 +113,7 @@ copies = raw.groupby(DUP_KEY)["asin"].nunique().value_counts().sort_index()
 copies = copies[copies.index <= 8]
 axes[1].bar(copies.index.astype(str), copies.values, color="#d1495b")
 axes[1].set_yscale("log")
-axes[1].set(title=f"Same review listed under several variants\n{len(raw):,} rows -> {len(full):,} unique reviews "
+axes[1].set(title=f"Same review listed under several variants\n{len(raw):,} rows -> {unique_count:,} unique reviews "
                   f"({summary['variant_copies_share']:.1%} copies)",
             xlabel="Number of product variants (asins) per review", ylabel="Unique reviews (log scale)")
 save("E02_missing_values_and_duplicates.png")

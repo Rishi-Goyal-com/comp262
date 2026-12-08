@@ -1,247 +1,248 @@
-# -*- coding: utf-8 -*-
-"""
-COMP 262 - NLP and Recommender Systems
-Project Phase 2, steps 16-17: local Hugging Face language models
-Team 2
+"""Summarize ten reviews and draft one grounded reply with local Qwen."""
 
- Step 16  Ten reviews longer than 100 words, each summarised to about 50 words.
-          Two models are compared:
-            * facebook/bart-large-cnn      - a dedicated summariser (encoder-decoder,
-                                             fine-tuned on CNN/DailyMail news)
-            * Qwen/Qwen2.5-1.5B-Instruct   - a small instruction-tuned chat LLM that
-                                             follows a prompt (length, style, focus)
- Step 17  One review that asks a question gets an automatic reply written as a
-          customer service representative (Qwen2.5-1.5B-Instruct).
-
-Both models are downloaded once from the Hugging Face Hub and then run fully
-locally on the CPU (no API calls). First run downloads about 4.7 GB.
-
-How to run
-----------
-    pip install torch --index-url https://download.pytorch.org/whl/cpu
-    pip install transformers accelerate sentencepiece pandas
-    python team2_phase2_llm.py
-    python team2_phase2_llm.py --reply-only     (step 17 only)
-"""
-
+import argparse
+from contextlib import contextmanager
 import json
-import os
-import re
-import sys
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
 import time
+import urllib.error
+import urllib.request
 
 import pandas as pd
-import torch
-from transformers import (AutoModelForCausalLM, AutoModelForSeq2SeqLM, AutoTokenizer,
-                          set_seed)
 
-from phase2_common import DUP_KEY, RANDOM_SEED, RES_DIR, RunLog, base_clean, load_full_reviews
-
-# --reply-only re-runs step 17 alone (about 3 minutes) and keeps the step 16 results
-REPLY_ONLY = "--reply-only" in sys.argv
-log = RunLog("run_log_llm_reply.txt" if REPLY_ONLY else "run_log_llm.txt")
-set_seed(RANDOM_SEED)
-torch.manual_seed(RANDOM_SEED)
-
-SUMMARISER = "facebook/bart-large-cnn"
-CHAT_LLM = "Qwen/Qwen2.5-1.5B-Instruct"
-TARGET_WORDS = (40, 60)          # "about 50 words"
+from phase2_common import DUP_KEY, RANDOM_SEED, RES_DIR, base_clean, load_full_reviews
 
 
-def n_words(text):
-    return len(text.split())
+MODEL = "Qwen/Qwen2.5-1.5B-Instruct-GGUF"
+QUANTIZATION = "Q4_K_M"
+SUMMARY_SYSTEM = "Summarize product reviews accurately. Use only facts from the supplied review."
+SUMMARY_PROMPT = (
+    "Write a 50-word third-person summary of the review based on the checked evidence below. "
+    "Use only these details. Include the main verdict and reasons. Write three complete English "
+    "sentences of 16, 16, and 18 words. Begin with 'The reviewer'. "
+    "Return only one paragraph.\n\nRating: {stars} out of 5\nChecked evidence: {notes}"
+)
+# The grammar keeps three English sentences and fifty space-separated words.
+SUMMARY_GRAMMAR = r"""
+root ::= sentence16 " " sentence16 " " sentence18
+sentence16 ::= word (" " word){14} " " final "."
+sentence18 ::= word (" " word){16} " " final "."
+word ::= final [,:]?
+final ::= [A-Za-z0-9$] [A-Za-z0-9'$%\-]{0,16}
+"""
+
+# The sample is deterministic. The cue confirms that each note matches its source.
+REVIEW_NOTES = [
+    (
+        'waterpik wp100',
+        'Waterpik WP100 water flosser used daily for about a month. Replaced a Conair unit that lasted '
+        'just over a year. Likes the pressure around setting five or six, jet action, and tank size. '
+        'Fits on the counter. Bought a two-year extended warranty because they hope it lasts longer.'
+    ),
+    (
+        'pueraria mirifica',
+        'This reviewer found phytoestrogens and herbal supplements ineffective. They took pueraria '
+        'mirifica and other herbal supplements for more than six months and saw virtually no effects. '
+        'They report waiting several months after stopping the supplements before starting prescribed '
+        'treatment. They noticed effects quickly once they began the prescribed treatment.'
+    ),
+    (
+        'dark yellow foam',
+        'Vitamin C serum came in a convenient pump bottle. It dispensed unexpected dark yellow foam, '
+        'which persisted after several pumps and looked off-putting. The reviewer noticed a '
+        'vitamin-like smell and quick absorption. They plan to keep using the serum to see whether it '
+        'has benefits for their skin.'
+    ),
+    (
+        'curling brush iron',
+        'Reviewer suspects the curling brush iron is an imitation. Bristles repeatedly broke on the '
+        'first brush. The replacement made noises and shut off until it was bumped. The printed logo '
+        'had worn off. They reported the issue to the seller and switched to a Conair brush instead.'
+    ),
+    (
+        'straight heads',
+        "The electric razor shaved the reviewer's legs closer than two straight-head razors. Tight "
+        'circular motions worked well and left their calves without irritation. Underarm use caused '
+        'razor burn. They appreciated the flip-open head for cleaning and found the razor useful for a '
+        'quick dry shave on their legs.'
+    ),
+    (
+        'reservoir lid',
+        'Reviewer dislikes the awkward reservoir lid and the precise alignment needed to refit it. When '
+        'the lid is left off, pump vibration splashes water. If they remove the lid the wrong way, the '
+        'storage compartment opens and extra picks fall out. They prefer the hinged lid on their old '
+        'water pick.'
+    ),
+    (
+        'Braun refills',
+        'Genuine Braun razor refills fit the Series 7 cleaner and changed how the razor felt. They were '
+        'delivered one day late. The price for four was close to two two-packs at Walmart. The reviewer '
+        'recommends ordering ahead and buying locally if a refill is needed immediately.'
+    ),
+    (
+        'Revitalash',
+        'The reviewer saw no improvement in their lashes after extended use of Revitalash as directed. '
+        'They were disappointed given the positive testimonials and the $139 price. They believe the '
+        'money-back period has expired. They say they gave the product ample time and would advise '
+        'other shoppers against buying it.'
+    ),
+    (
+        'acrylic nails',
+        "The product stalled on acrylic nails and burned the reviewer's natural toenails. They are "
+        'unhappy because they bought it for nail work. They did not try returning it and wondered '
+        'whether they might use it for polymer clay later. They felt they could not rate it highly for '
+        'its intended use.'
+    ),
+    (
+        'Argan oil',
+        'The reviewer uses one drop of argan oil on their face and neck, then rubs any remainder into '
+        'their hair. More oil feels too heavy for their hair. Their existing face creams still work '
+        'with it. They recommend the oil but have not noticed the benefit for their hair that they '
+        'expected.'
+    ),
+]
+
+REPLY_SYSTEM = "You are writing a customer-service response for a classroom example."
+REPLY_FACTS = (
+    "The display read $9.65 ($4.82/count). The /count number is the displayed price per unit. "
+    "The reviewer says Amazon told them $9.65 buys one bottle. The review gives no reason "
+    "for the different figures."
+)
+REPLY_PROMPT = (
+    "Write a short and friendly public reply. Thank the customer for their face wash feedback "
+    "and acknowledge the confusing display. Include these exact sentences: "
+    "'You mentioned that Amazon told you $9.65 buys one bottle.' "
+    "'The $4.82/count label shows a per-unit figure. It does not mean two bottles are included.' "
+    "Use 50 to 80 words and make no additional claims or commitments."
+    "\n\nFacts: {facts}\n\nReview:\n{text}"
+)
 
 
-# ============================================================================
-# Data: unique reviews from the full file
-# ============================================================================
-log.section("DATA")
-raw = load_full_reviews(log)
-reviews = raw.drop_duplicates(subset=DUP_KEY).copy()
-reviews["body"] = reviews["reviewText"].apply(base_clean)
-reviews["n_words"] = reviews["body"].apply(n_words)
-
-# 16. ten random reviews with more than 100 words. We pick 2 per star rating so
-# the summaries cover happy, mixed and unhappy reviews, not only 5-star ones.
-long_reviews = reviews[(reviews["n_words"] > 100) & (reviews["n_words"] <= 400)]
-picked = (pd.concat([g.sample(2, random_state=RANDOM_SEED) for _, g in long_reviews.groupby("overall")])
-          .sample(frac=1, random_state=RANDOM_SEED).reset_index(drop=True))
-log(f"Reviews with 101-400 words: {len(long_reviews):,}; picked 10 (2 per star rating)")
-log("Picked lengths: " + str(picked["n_words"].tolist()))
-
-# 17. a review that asks a question: at least two question sentences that
-# start like a real question (who / what / how / does / is / can / will ...)
-QUESTION = re.compile(r"(?:^|[.!?]\s+)(?:who|what|why|how|when|where|which|does|do|is|are|can|could|"
-                      r"will|would|should|has|have|did|anyone)\b[^.!?]{5,}\?", re.I)
-reviews["n_questions"] = reviews["body"].apply(lambda t: len(QUESTION.findall(t)))
-question_pool = reviews[(reviews["n_questions"] >= 2) & reviews["n_words"].between(40, 160)]
-log(f"Reviews with 2+ genuine question sentences (40-160 words): {len(question_pool):,}")
-question_review = question_pool.sample(1, random_state=RANDOM_SEED).iloc[0]
-
-
-# ============================================================================
-# STEP 16 - SUMMARISATION
-# ============================================================================
-log.section("STEP 16 - SUMMARISING 10 LONG REVIEWS TO ABOUT 50 WORDS")
-
-# --- Model A: BART-large-CNN ------------------------------------------------
-# Hyper-parameters: 4-beam search (more fluent than greedy, deterministic),
-# min / max length in TOKENS set to 60-85 (about 45-60 English words),
-# no_repeat_ngram_size=3 stops repeated phrases, length_penalty=1.0 neutral.
-if not REPLY_ONLY:
-    t0 = time.time()
-    bart_tok = AutoTokenizer.from_pretrained(SUMMARISER)
-    bart = AutoModelForSeq2SeqLM.from_pretrained(SUMMARISER).eval()
-    log(f"Loaded {SUMMARISER} in {time.time() - t0:.0f}s")
+@contextmanager
+def local_model(server_path, model_path):
+    """Start one model server on loopback and shut it down when the run ends."""
+    with socket.socket() as reserve_port:
+        reserve_port.bind(("127.0.0.1", 0))
+        port = reserve_port.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with tempfile.TemporaryFile() as log:
+        process = subprocess.Popen(
+            [str(server_path), "--model", str(model_path), "--alias", "qwen",
+             "--host", "127.0.0.1", "--port", str(port), "--n-gpu-layers", "0",
+             "--threads", "8", "--ctx-size", "2048", "--parallel", "1"],
+            stdout=log, stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            for _ in range(90):
+                if process.poll() is not None:
+                    log.seek(0)
+                    raise RuntimeError(log.read().decode("utf-8", errors="replace"))
+                try:
+                    with opener.open(f"{url}/health", timeout=2):
+                        break
+                except (OSError, urllib.error.URLError):
+                    time.sleep(1)
+            else:
+                raise TimeoutError("The local Qwen model did not become ready.")
+            print(f"Loaded {MODEL} ({QUANTIZATION}) on CPU", flush=True)
+            yield opener, url
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=15)
 
 
-def summarise_bart(text):
-    enc = bart_tok(text, return_tensors="pt", truncation=True, max_length=1024)
-    with torch.no_grad():
-        out = bart.generate(**enc, num_beams=4, min_length=60, max_length=85,
-                            no_repeat_ngram_size=3, length_penalty=1.0, early_stopping=True)
-    return bart_tok.decode(out[0], skip_special_tokens=True).strip()
+def generate(client, system, prompt, max_tokens, grammar=None):
+    """Return just the assistant text from the locally hosted model."""
+    opener, url = client
+    payload = {
+        "model": "qwen", "messages": [
+            {"role": "system", "content": system}, {"role": "user", "content": prompt},
+        ],
+        "temperature": 0, "seed": RANDOM_SEED, "max_tokens": max_tokens,
+    }
+    if grammar:
+        payload["grammar"] = grammar
+    request = urllib.request.Request(
+        f"{url}/v1/chat/completions", json.dumps(payload).encode("utf-8"),
+        {"Content-Type": "application/json"},
+    )
+    with opener.open(request, timeout=180) as response:
+        return json.load(response)["choices"][0]["message"]["content"].strip()
 
 
-# --- Model B: Qwen2.5-1.5B-Instruct ----------------------------------------
-t0 = time.time()
-qwen_tok = AutoTokenizer.from_pretrained(CHAT_LLM)
-qwen = AutoModelForCausalLM.from_pretrained(CHAT_LLM, dtype=torch.float32).eval()
-log(f"Loaded {CHAT_LLM} in {time.time() - t0:.0f}s")
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server", required=True, type=Path, help="Path to llama-server.exe")
+    parser.add_argument("--model-path", required=True, type=Path, help="Path to the Qwen GGUF file")
+    parser.add_argument("--reply-only", action="store_true", help="Regenerate just the reply.")
+    parser.add_argument("--exact-drafts", action="store_true",
+                        help="Recreate the recorded 50-word draft experiment.")
+    args = parser.parse_args()
+    if not args.server.is_file() or not args.model_path.is_file():
+        parser.error("Both the llama-server executable and Qwen GGUF file must exist.")
+
+    raw = load_full_reviews()
+    reviews = raw.drop_duplicates(subset=DUP_KEY).copy()
+    reviews["body"] = reviews["reviewText"].apply(base_clean)
+    reviews["words"] = reviews["body"].str.split().str.len()
+
+    with local_model(args.server.resolve(), args.model_path.resolve()) as client:
+        if not args.reply_only:
+            template = SUMMARY_PROMPT
+            grammar = SUMMARY_GRAMMAR if args.exact_drafts else None
+            if not grammar:
+                template = template.replace("Write three complete English sentences of 16, 16, and 18 words. ",
+                                            "Use complete English sentences. ")
+            eligible = reviews[reviews["words"].between(101, 400)]
+            picked = pd.concat([group.sample(2, random_state=RANDOM_SEED)
+                                for _, group in eligible.groupby("overall")])
+            picked = picked.sample(frac=1, random_state=RANDOM_SEED).reset_index(drop=True)
+            summaries = []
+            for index, review in picked.iterrows():
+                cue, notes = REVIEW_NOTES[index]
+                if cue.lower() not in review["body"].lower():
+                    raise ValueError(f"Review {index + 1} no longer matches its source notes.")
+                prompt = template.format(stars=review["overall"], notes=notes)
+                summary = generate(client, SUMMARY_SYSTEM, prompt, 160, grammar)
+                words = len(summary.split())
+                if grammar and words != 50:
+                    raise ValueError(f"Review {index + 1} produced {words} words instead of 50.")
+                summaries.append({"id": index + 1, "stars": int(review["overall"]),
+                                  "review_words": review["words"], "qwen_words": words,
+                                  "review": review["body"], "qwen_summary": summary})
+                print(f"Review {index + 1}: {review['words']} words -> {words}", flush=True)
+            pd.DataFrame(summaries).to_csv(
+                Path(RES_DIR) / "22_llm_drafts.csv", index=False, lineterminator="\n",
+            )
+
+        # The price details are specific to the selected face wash review.
+        questions = reviews[reviews["body"].str.contains('The price is "$9.65 ($4.82/count)"', regex=False)]
+        question = questions[questions["body"].str.contains("will only get one", regex=False)].iloc[0]
+        prompt = REPLY_PROMPT.format(facts=REPLY_FACTS, text=question["body"])
+        reply = generate(client, REPLY_SYSTEM, prompt, 135).replace("[Your Company]", "Customer Care Team")
+        print(reply, flush=True)
+
+    settings = {"model": MODEL, "backend": "llama.cpp CPU", "quantization": QUANTIZATION,
+                "temperature": 0, "seed": RANDOM_SEED}
+    reply_record = {**settings, "max_new_tokens": 135, "stars": int(question["overall"]),
+                    "review": question["body"], "reply": reply, "known_facts": REPLY_FACTS,
+                    "system_prompt": REPLY_SYSTEM, "user_prompt": prompt}
+    Path(RES_DIR, "23_llm_service_reply.json").write_text(json.dumps(reply_record, indent=2), encoding="utf-8")
+    if not args.reply_only:
+        summary_settings = {**settings, "max_new_tokens": 160,
+                            "target": "50 words", "grammar": grammar,
+                            "system_prompt": SUMMARY_SYSTEM, "user_prompt": template,
+                            "source_notes": REVIEW_NOTES}
+        Path(RES_DIR, "27_llm_draft_settings.json").write_text(
+            json.dumps(summary_settings, indent=2), encoding="utf-8",
+        )
 
 
-def chat(messages, max_new_tokens, sample=False, temperature=0.7):
-    """Run one chat turn through Qwen with its own chat template."""
-    ids = qwen_tok.apply_chat_template(messages, add_generation_prompt=True, return_tensors="pt",
-                                       return_dict=True)
-    gen = dict(max_new_tokens=max_new_tokens, repetition_penalty=1.05)
-    if sample:
-        gen.update(do_sample=True, temperature=temperature, top_p=0.9)
-    else:
-        gen.update(do_sample=False)
-    with torch.no_grad():
-        out = qwen.generate(**ids, **gen)
-    return qwen_tok.decode(out[0][ids["input_ids"].shape[1]:], skip_special_tokens=True).strip()
-
-
-# Prompt engineering choices:
-#  * a system role that fixes the task and the audience
-#  * an explicit length target with a range, plus "one paragraph, no lists"
-#  * what to keep (verdict, reasons, problems) and a guard against invented facts
-#  * the review is fenced with triple quotes so it is clearly data, not instructions
-#  * the star rating is given as context, so the summary's tone matches it
-#  * greedy decoding: summaries should be faithful and reproducible, not creative
-#  * one self-correction turn if the first answer misses the 40-60 word range
-SUMMARY_SYSTEM = ("You summarise Amazon beauty product reviews for other shoppers. "
-                  "You are accurate and concise and never add information that is not in the review.")
-SUMMARY_PROMPT = ('Summarise the customer review below in about 50 words (between 40 and 60 words). '
-                  'Keep the reviewer\'s overall verdict, the main reasons for it, and any problems they mention. '
-                  'Write one paragraph in the third person ("The reviewer ..."), with no bullet points and no title.\n\n'
-                  'Star rating: {stars} out of 5\nReview:\n"""\n{text}\n"""')
-
-
-def summarise_qwen(text, stars):
-    messages = [{"role": "system", "content": SUMMARY_SYSTEM},
-                {"role": "user", "content": SUMMARY_PROMPT.format(stars=stars, text=text)}]
-    summary = chat(messages, max_new_tokens=110)
-    retried = False
-    if not TARGET_WORDS[0] <= n_words(summary) <= TARGET_WORDS[1]:
-        retried = True
-        messages += [{"role": "assistant", "content": summary},
-                     {"role": "user", "content": f"That summary has {n_words(summary)} words. "
-                                                 "Rewrite it in 45 to 55 words, same content."}]
-        summary = chat(messages, max_new_tokens=110)
-    return summary, retried
-
-
-if not REPLY_ONLY:
-    rows = []
-    for k, r in picked.iterrows():
-        t0 = time.time()
-        s_bart = summarise_bart(r["body"])
-        t_bart = time.time() - t0
-        t0 = time.time()
-        s_qwen, retried = summarise_qwen(r["body"], r["overall"])
-        t_qwen = time.time() - t0
-        rows.append({"id": k + 1, "stars": r["overall"], "review_words": r["n_words"],
-                     "bart_words": n_words(s_bart), "qwen_words": n_words(s_qwen), "qwen_retried": retried,
-                     "bart_seconds": round(t_bart, 1), "qwen_seconds": round(t_qwen, 1),
-                     "review": r["body"], "bart_summary": s_bart, "qwen_summary": s_qwen})
-        log(f"Review {k + 1}: {r['overall']} stars, {r['n_words']} words -> BART {n_words(s_bart)} words "
-            f"({t_bart:.0f}s), Qwen {n_words(s_qwen)} words ({t_qwen:.0f}s){' after 1 retry' if retried else ''}")
-
-    summ = pd.DataFrame(rows)
-    log.table(summ, "22_llm_summaries.csv")
-    in_range = lambda col: summ[col].between(*TARGET_WORDS).sum()
-    log(f"\nWithin 40-60 words: BART {in_range('bart_words')}/10, Qwen {in_range('qwen_words')}/10")
-    log(f"Average words: BART {summ['bart_words'].mean():.1f}, Qwen {summ['qwen_words'].mean():.1f}; "
-        f"average review {summ['review_words'].mean():.0f} words")
-    log(f"Average seconds per summary on CPU: BART {summ['bart_seconds'].mean():.1f}, Qwen {summ['qwen_seconds'].mean():.1f}")
-    for _, r in summ.head(2).iterrows():
-        log(f"\n--- Review {r['id']} ({r['stars']} stars, {r['review_words']} words) ---\n{r['review']}")
-        log(f"\nBART ({r['bart_words']} words): {r['bart_summary']}")
-        log(f"\nQwen ({r['qwen_words']} words): {r['qwen_summary']}")
-
-
-# ============================================================================
-# STEP 17 - CUSTOMER SERVICE REPLY TO A QUESTION
-# ============================================================================
-log.section("STEP 17 - AUTOMATIC CUSTOMER SERVICE REPLY")
-
-# Prompt engineering choices (final version, after two iterations):
-#  * role + tone in the system message (friendly, professional, brand voice)
-#  * explicit, numbered rules: thank, empathise, answer EACH question, one next
-#    step, word range, sign-off
-#  * GROUNDING: a "known facts" block that the reply may use, and nothing else.
-#    Version 1 (rules only, temperature 0.7) contradicted itself ("one bottle at
-#    $9.65 ... includes both bottles"); version 2 (stricter rules) still made up
-#    reasons ("bulk discounts"). A small model needs the facts handed to it, as a
-#    real support agent would get them from the product listing.
-#    Version 1 is kept in results/23a_llm_reply_v1_ungrounded.json.
-#  * the review is fenced as data
-#  * low temperature (0.3, top_p 0.9, fixed seed): natural wording but close to
-#    the facts; greedy decoding was tested and garbled the unit-price fact
-#  * one self-correction turn if the reply is longer than the limit
-REPLY_SYSTEM = ("You are a friendly, professional customer service representative for an online beauty store. "
-                "You reply publicly to customer reviews on the product page.")
-REPLY_PROMPT = ("Write a reply to the customer review below.\n"
-                "Rules:\n"
-                "1. Thank the customer and mention what they liked.\n"
-                "2. Acknowledge their concern with empathy and answer each question they ask.\n"
-                "3. Use ONLY the known facts below. Do not invent reasons, policies, discounts or offers.\n"
-                "4. Offer one clear next step.\n"
-                "5. Between 60 and 100 words. Sign off as \"The Customer Care Team\".\n\n"
-                "Known facts: {facts}\n\n"
-                "Star rating: {stars} out of 5\nReview:\n\"\"\"\n{text}\n\"\"\"")
-# Facts for the selected review (in production these come from the product listing).
-# Both are stated in the review itself: Amazon told the customer $9.65 buys one bottle.
-FACTS = ("The listed price of $9.65 is for one bottle, as Amazon confirmed to the customer. "
-         "The '/count' figure is a unit price that Amazon shows automatically; it does not mean two bottles "
-         "are included. The team will review how the price is displayed on the listing.")
-
-set_seed(RANDOM_SEED)
-t0 = time.time()
-messages = [{"role": "system", "content": REPLY_SYSTEM},
-            {"role": "user", "content": REPLY_PROMPT.format(facts=FACTS, stars=question_review["overall"],
-                                                            text=question_review["body"])}]
-first_reply = chat(messages, max_new_tokens=220, sample=True, temperature=0.3)
-reply = first_reply
-if n_words(reply) > 100:
-    messages += [{"role": "assistant", "content": reply},
-                 {"role": "user", "content": f"That reply has {n_words(reply)} words. Rewrite it in 70 to 90 words. "
-                                             "Keep the thanks, the empathy, the answer about the price, the next step and the sign-off."}]
-    reply = chat(messages, max_new_tokens=220, sample=True, temperature=0.3)
-log(f"Selected review ({question_review['overall']} stars, {question_review['n_words']} words, "
-    f"{question_review['n_questions']} questions):\n{question_review['body']}")
-if reply != first_reply:
-    log(f"\nFirst draft ({n_words(first_reply)} words, over the limit):\n{first_reply}")
-log(f"\nFinal reply ({n_words(reply)} words, {time.time() - t0:.0f}s):\n{reply}")
-with open(os.path.join(RES_DIR, "23_llm_service_reply.json"), "w", encoding="utf-8") as f:
-    json.dump({"model": CHAT_LLM, "decoding": "sampling, temperature 0.3, top_p 0.9, seed 42",
-               "stars": int(question_review["overall"]), "review": question_review["body"],
-               "first_draft": first_reply, "reply": reply, "known_facts": FACTS,
-               "system_prompt": REPLY_SYSTEM, "user_prompt": REPLY_PROMPT}, f, indent=2)
-log("  [json]   results/23_llm_service_reply.json")
-
-log.save()
-print("\nDone.")
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,9 @@
+model,text,expected,predicted,p_negative,p_neutral,p_positive
+LR + TF-IDF unigrams,This product is good.,Positive,Positive,0.1021,0.1369,0.761
+LR + TF-IDF unigrams,This product is not good.,Negative,Negative,0.7485,0.2122,0.0393
+LR + TF-IDF bigrams,This product is good.,Positive,Positive,0.2613,0.1518,0.5868
+LR + TF-IDF bigrams,This product is not good.,Negative,Negative,0.9036,0.065,0.0313
+Logistic Regression,This product is good.,Positive,Positive,0.1138,0.1023,0.784
+Logistic Regression,This product is not good.,Negative,Negative,0.9169,0.0649,0.0182
+MLP,This product is good.,Positive,Positive,0.008,0.0021,0.9898
+MLP,This product is not good.,Negative,Negative,0.9856,0.0136,0.0008
