@@ -5,5 +5,5 @@ Bias baseline,Enhanced: VADER virtual rating (alpha=1.0),1.0,1.2128,0.9361,0.229
 Matrix factorisation,Original stars,1.0,1.2171,0.9246,0.1425,0.0768
 Matrix factorisation,Enhanced: LR virtual rating (alpha=0.8),0.8,1.2147,0.9281,0.1441,0.0784
 Matrix factorisation,Enhanced: VADER virtual rating (alpha=0.7),0.7,1.2138,0.9374,0.1466,0.0752
-Popularity (reference),-,,,,0.3505,0.1587
+Popularity (reference),-,,,,0.5237,0.3727
 Global mean (reference),-,,1.26,0.9976,,

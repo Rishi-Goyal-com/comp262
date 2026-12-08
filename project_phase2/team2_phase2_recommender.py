@@ -171,10 +171,8 @@ def make_candidates(df):
     return np.array(cands)
 
 
-def ranking_metrics(model, df, cands, k=10):
-    """Hit rate@k and NDCG@k of the held-out liked item among 100 candidates."""
-    u = np.repeat(df["u"].values, cands.shape[1])
-    scores = predict(model, u, cands.ravel()).reshape(cands.shape)
+def ranking_metrics(scores, k=10):
+    """Measure how often the held-out liked item ranks in the top k."""
     # rank of the true item (column 0); ties are broken at random
     greater = (scores[:, 1:] > scores[:, [0]]).sum(axis=1)
     ties = (scores[:, 1:] == scores[:, [0]]).sum(axis=1)
@@ -254,6 +252,8 @@ log.fig("23_recommender_alpha_validation.png")
 log.section("STEP 15e - TEST RESULTS: ORIGINAL vs ENHANCED RATINGS")
 liked_test = test[test["overall"] >= 4]
 cands = make_candidates(liked_test)
+ranking_users = np.repeat(liked_test["u"].values, cands.shape[1])
+ranking_items = cands.ravel()
 test_rows = []
 for model_name, trainer in TRAINERS.items():
     settings = [("Original stars", "virtual_lr", 1.0)]
@@ -262,13 +262,13 @@ for model_name, trainer in TRAINERS.items():
     for label, col, alpha in settings:
         m = trainer(enhance(train_full, col, alpha, train_full), "value", ratings["u"].max() + 1, n_items)
         rmse, mae = rating_errors(m, test)
-        hr, ndcg = ranking_metrics(m, liked_test, cands)
+        scores = predict(m, ranking_users, ranking_items).reshape(cands.shape)
+        hr, ndcg = ranking_metrics(scores)
         test_rows.append({"model": model_name, "ratings": label, "alpha": alpha, "test_RMSE": rmse,
                           "test_MAE": mae, "HR@10": hr, "NDCG@10": ndcg})
-# non-personalised reference: popularity (number of training ratings)
-pop = {"mu": 0.0, "bu": np.zeros(ratings["u"].max() + 1),
-       "bi": np.bincount(train_full["i"], minlength=n_items).astype(float)}
-hr, ndcg = ranking_metrics(pop, liked_test, cands)
+# Use raw training counts so popular products retain their order above five ratings.
+popularity = np.bincount(train_full["i"], minlength=n_items)
+hr, ndcg = ranking_metrics(popularity[cands])
 test_rows.append({"model": "Popularity (reference)", "ratings": "-", "alpha": np.nan,
                   "test_RMSE": np.nan, "test_MAE": np.nan, "HR@10": hr, "NDCG@10": ndcg})
 gm = train_full["overall"].mean()
@@ -331,7 +331,8 @@ for hide in [0.25, 0.5, 0.75]:
         for opt_name, df_opt in options.items():
             m = trainer(df_opt, "value", ratings["u"].max() + 1, n_items)
             rmse, mae = rating_errors(m, test)
-            hr, ndcg = ranking_metrics(m, liked_test, cands)
+            scores = predict(m, ranking_users, ranking_items).reshape(cands.shape)
+            hr, ndcg = ranking_metrics(scores)
             sparse_rows.append({"hidden_share": hide, "model": model_name, "option": opt_name,
                                 "test_RMSE": rmse, "test_MAE": mae, "HR@10": hr, "NDCG@10": ndcg})
 sparse_tbl = pd.DataFrame(sparse_rows).round(4)
