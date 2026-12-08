@@ -30,7 +30,7 @@ Run the scripts in this order. The sentiment comparison reads the Phase 1 sample
 
 - **Phase 1** explores the 5-core file and compares VADER and TextBlob.
 - **Phase 2** compares TF-IDF and Word2Vec features, trains weighted Logistic Regression and MLP models, tests the checkpoint sentences, and estimates missing stars from review text.
-- **Qwen** runs locally through llama.cpp. It drafts ten summaries and one customer reply. Reruns save summary drafts to `22_llm_drafts.csv`. The checked and edited versions used in the report are in `22_llm_summaries.csv`. Use `--exact-drafts` to repeat the recorded length experiment or `--reply-only` to regenerate the reply.
+- **Qwen** runs locally through llama.cpp. Reruns save to `22_llm_drafts.csv` and `23_llm_reply_draft.json`. The report shows the first two original drafts beside the reviewed 50-word versions in `22_llm_summaries.csv` and quotes the reply in `23_llm_service_reply.json`. Use `--exact-drafts` to repeat the length experiment or `--reply-only` to draft just the reply.
 
 Both Phase 2 sentiment models expose `predict_proba()` with classes listed in `classes_`. The held-out probability table and checkpoint sentence results are in `project_phase2/results/`. Full runs also regenerate the supporting figures, intermediate results, and local model files.
 

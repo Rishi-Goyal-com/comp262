@@ -233,7 +233,10 @@ def main():
     reply_record = {**settings, "max_new_tokens": 135, "stars": int(question["overall"]),
                     "review": question["body"], "reply": reply, "known_facts": REPLY_FACTS,
                     "system_prompt": REPLY_SYSTEM, "user_prompt": prompt}
-    Path(RES_DIR, "23_llm_service_reply.json").write_text(json.dumps(reply_record, indent=2), encoding="utf-8")
+    # Keep fresh replies separate from the reply quoted in the report.
+    (Path(RES_DIR) / "23_llm_reply_draft.json").write_text(
+        json.dumps(reply_record, indent=2), encoding="utf-8",
+    )
     if not args.reply_only:
         summary_settings = {**settings, "max_new_tokens": 160,
                             "target": "50 words", "grammar": grammar,
